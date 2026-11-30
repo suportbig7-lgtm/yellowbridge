@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "CharacterSave": {
+      "title": "CharacterSave",
+      "description": "Persistent life-simulation save document owned by a single verified player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the save owner."
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "In-game character display name."
+        },
+        "region": {
+          "type": "string",
+          "enum": ["viana", "cazenga", "ilha", "young_fine", "huambo"],
+          "maxLength": 24,
+          "description": "Current Angolan district or province."
+        },
+        "moneyKz": {
+          "type": "number",
+          "description": "Current Kwanza balance."
+        },
+        "level": {
+          "type": "number",
+          "description": "Current player level."
+        },
+        "xp": {
+          "type": "number",
+          "description": "Current XP toward next level."
+        },
+        "communityRep": {
+          "type": "number",
+          "description": "Civic community reputation score."
+        },
+        "criminalRep": {
+          "type": "number",
+          "description": "Infraction / criminal reputation score."
+        },
+        "housingLevel": {
+          "type": "number",
+          "description": "Upgraded house tier (1..3)."
+        },
+        "dayCount": {
+          "type": "number",
+          "description": "Elapsed simulation days."
+        },
+        "timeOfDayMinutes": {
+          "type": "number",
+          "description": "Time of day in minutes (0..1439)."
+        },
+        "appearance": {
+          "type": "object",
+          "description": "3D avatar customization map."
+        },
+        "needs": {
+          "type": "object",
+          "description": "Vital needs gauges map."
+        },
+        "skills": {
+          "type": "object",
+          "description": "Career skill levels map."
+        },
+        "playerPos": {
+          "type": "object",
+          "description": "Last saved world coordinates and yaw."
+        },
+        "visitedRegions": {
+          "type": "array",
+          "description": "Visited region IDs (bounded <= 10)."
+        },
+        "collectedIds": {
+          "type": "array",
+          "description": "Collected world item IDs (bounded <= 100)."
+        },
+        "objectives": {
+          "type": "array",
+          "description": "Personal objective completion objects (bounded <= 20)."
+        },
+        "inventory": {
+          "type": "array",
+          "description": "Backpack item objects (bounded <= 50)."
+        },
+        "friendships": {
+          "type": "object",
+          "description": "NPC friendship scores map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial save creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest save update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "characterName",
+        "region",
+        "moneyKz",
+        "level",
+        "xp",
+        "communityRep",
+        "criminalRep",
+        "housingLevel",
+        "dayCount",
+        "timeOfDayMinutes",
+        "appearance",
+        "needs",
+        "skills",
+        "playerPos",
+        "visitedRegions",
+        "collectedIds",
+        "objectives",
+        "inventory",
+        "friendships",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public non-PII community snapshot for Yellow Bridgeth residents.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "region": {
+          "type": "string",
+          "enum": ["viana", "cazenga", "ilha", "young_fine", "huambo"],
+          "maxLength": 24
+        },
+        "level": {
+          "type": "number"
+        },
+        "housingLevel": {
+          "type": "number"
+        },
+        "communityRep": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "region",
+        "level",
+        "housingLevel",
+        "communityRep",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/characters/{userId}": {
+      "schema": { "$ref": "#/entities/CharacterSave" },
+      "description": "Private cloud save state belonging strictly to the authenticated user."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII resident directory showing character name, region, level, and reputation."
+    }
+  }
+}

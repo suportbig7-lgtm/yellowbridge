@@ -1,0 +1,141 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRegion(region) {
+      return region is string && region.size() <= 24 && region in ['viana', 'cazenga', 'ilha', 'young_fine', 'huambo'];
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 64));
+    }
+
+    function isBoundedMapList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidCharacterSave(data) {
+      return data.keys().hasAll([
+          'ownerId', 'characterName', 'region', 'moneyKz', 'level', 'xp',
+          'communityRep', 'criminalRep', 'housingLevel', 'dayCount', 'timeOfDayMinutes',
+          'appearance', 'needs', 'skills', 'playerPos', 'visitedRegions',
+          'collectedIds', 'objectives', 'inventory', 'friendships', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'characterName', 'region', 'moneyKz', 'level', 'xp',
+          'communityRep', 'criminalRep', 'housingLevel', 'dayCount', 'timeOfDayMinutes',
+          'appearance', 'needs', 'skills', 'playerPos', 'visitedRegions',
+          'collectedIds', 'objectives', 'inventory', 'friendships', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 32
+        && isValidRegion(data.region)
+        && data.moneyKz is number && data.moneyKz >= 0 && data.moneyKz <= 1000000000
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.xp is number && data.xp >= 0 && data.xp <= 10000000
+        && data.communityRep is number && data.communityRep >= -10000 && data.communityRep <= 1000000
+        && data.criminalRep is number && data.criminalRep >= 0 && data.criminalRep <= 1000000
+        && data.housingLevel is number && data.housingLevel >= 1 && data.housingLevel <= 10
+        && data.dayCount is number && data.dayCount >= 1 && data.dayCount <= 100000
+        && data.timeOfDayMinutes is number && data.timeOfDayMinutes >= 0 && data.timeOfDayMinutes < 1440
+        && data.appearance is map && data.appearance.keys().size() <= 12
+        && data.needs is map && data.needs.keys().size() <= 12
+        && data.skills is map && data.skills.keys().size() <= 12
+        && data.playerPos is map && data.playerPos.keys().size() <= 6
+        && isBoundedStringList(data.visitedRegions, 10)
+        && isBoundedStringList(data.collectedIds, 100)
+        && isBoundedMapList(data.objectives, 20)
+        && isBoundedMapList(data.inventory, 50)
+        && data.friendships is map && data.friendships.keys().size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'region', 'level', 'housingLevel', 'communityRep', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'region', 'level', 'housingLevel', 'communityRep', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 32
+        && isValidRegion(data.region)
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.housingLevel is number && data.housingLevel >= 1 && data.housingLevel <= 10
+        && data.communityRep is number && data.communityRep >= -10000 && data.communityRep <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    match /characters/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidCharacterSave(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidCharacterSave(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'characterName', 'region', 'moneyKz', 'level', 'xp',
+          'communityRep', 'criminalRep', 'housingLevel', 'dayCount', 'timeOfDayMinutes',
+          'appearance', 'needs', 'skills', 'playerPos', 'visitedRegions',
+          'collectedIds', 'objectives', 'inventory', 'friendships', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.level >= 1;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidPublicProfile(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'characterName', 'region', 'level', 'housingLevel', 'communityRep', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && userId == request.auth.uid;
+    }
+  }
+}

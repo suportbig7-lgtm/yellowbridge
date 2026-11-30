@@ -1,0 +1,6 @@
+{
+  "name": "Yellow Bridgeth",
+  "description": "Simulador de vida em mundo aberto 3D ambientado em Angola — Luanda (Viana) e interior rural, economia em Kwanza, carreiras, veículos e multijogador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
