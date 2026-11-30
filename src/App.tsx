@@ -27,7 +27,15 @@ import {
   NPCS,
   REGION_META,
 } from './game/constants';
-import { RADIO_FREQUENCIES, STAGE_TRACKS } from './game/musicCatalog';
+import {
+  buildSequentialPlaylistIds,
+  findStageTrackIndexByVideoId,
+  getNextChannelTrackIndex,
+  getStageTrackIndexForFrequency,
+  RADIO_FREQUENCIES,
+  resolveCarRadioTransition,
+  STAGE_TRACKS,
+} from './game/musicCatalog';
 import { MultiplayerClient } from './game/multiplayer';
 import {
   applyP2PSaleOutcome,
@@ -40,6 +48,7 @@ import {
   clamp,
   collectWorldItem,
   cookAtHome,
+  ensureDailyTasksForDay,
   executeAutomaticRobbery,
   flirtOrDateNPC,
   formatKwanza,
@@ -57,6 +66,7 @@ import {
   stepNeeds,
   studyCourse,
   travelToRegion,
+  triggerDailyTask,
   upgradeHousing,
   useInventoryItem,
   visitHospital,
@@ -119,16 +129,31 @@ export default function App() {
     paramRegion && ['viana', 'cazenga', 'ilha', 'young_fine', 'huambo'].includes(paramRegion)
       ? paramRegion
       : null;
+  const paramX = Number(initialParams.get('x'));
+  const paramZ = Number(initialParams.get('z'));
+  const paramTime = Number(initialParams.get('time'));
   const savedOnBoot = useMemo(() => loadSavedState(), []);
 
   const [screenState, setScreenState] = useState<GameScreenState>(autostart ? 'playing' : 'title');
-  const [gameState, setGameState] = useState<GameState>(() =>
-    autostart && validParamRegion
-      ? createInitialGameState('Kiala Mendes', DEFAULT_APPEARANCE, validParamRegion)
-      : autostart && savedOnBoot
-      ? savedOnBoot
-      : createInitialGameState()
-  );
+  const [gameState, setGameState] = useState<GameState>(() => {
+    const base =
+      autostart && validParamRegion
+        ? createInitialGameState('Kiala Mendes', DEFAULT_APPEARANCE, validParamRegion)
+        : autostart && savedOnBoot
+        ? savedOnBoot
+        : createInitialGameState();
+    if (!autostart) return base;
+    return {
+      ...base,
+      playerPos: {
+        ...base.playerPos,
+        x: Number.isFinite(paramX) && initialParams.has('x') ? paramX : base.playerPos.x,
+        z: Number.isFinite(paramZ) && initialParams.has('z') ? paramZ : base.playerPos.z,
+      },
+      timeOfDayMinutes:
+        Number.isFinite(paramTime) && initialParams.has('time') ? paramTime : base.timeOfDayMinutes,
+    };
+  });
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [eventsInitialTab, setEventsInitialTab] = useState<EventsTab>('festival');
   const [focusedNpcId, setFocusedNpcId] = useState<string | null>(null);
@@ -148,6 +173,10 @@ export default function App() {
   const [stageVolume, setStageVolume] = useState(0.72);
   const [radioPlaying, setRadioPlaying] = useState(false);
   const [radioFreqIdx, setRadioFreqIdx] = useState(0);
+  const [radioTrackIdx, setRadioTrackIdx] = useState(0);
+  const [radioAnchorVideoId, setRadioAnchorVideoId] = useState(
+    () => STAGE_TRACKS[0]?.youtubeVideoId ?? 'TbaP7d0sZ98'
+  );
   const [radioVolume, setRadioVolume] = useState(0.68);
   const [playerEmote, setPlayerEmote] = useState<CharacterEmote>('none');
   const [seatedTitle, setSeatedTitle] = useState<string | null>(null);
@@ -197,8 +226,13 @@ export default function App() {
   radioPlayingRef.current = radioPlaying;
   const radioFreqIdxRef = useRef(radioFreqIdx);
   radioFreqIdxRef.current = radioFreqIdx;
+  const radioTrackIdxRef = useRef(radioTrackIdx);
+  radioTrackIdxRef.current = radioTrackIdx;
   const radioVolumeRef = useRef(radioVolume);
   radioVolumeRef.current = radioVolume;
+  const drivingLabelRef = useRef(drivingLabel);
+  drivingLabelRef.current = drivingLabel;
+  const carRadioAutoStartedRef = useRef(false);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const playerEmoteRef = useRef(playerEmote);
@@ -322,6 +356,7 @@ export default function App() {
   }, []);
 
   const stopRadioMusic = useCallback(() => {
+    carRadioAutoStartedRef.current = false;
     if (stageAudioRef.current?.getPlaybackMode() === 'radio') {
       stageAudioRef.current.stop();
     }
@@ -332,6 +367,7 @@ export default function App() {
     const track = STAGE_TRACKS[stageTrackIdxRef.current] ?? STAGE_TRACKS[0];
     if (!stagePlayingRef.current) {
       soundRef.current?.unlock();
+      carRadioAutoStartedRef.current = false;
       setRadioPlaying(false);
       setStagePausedByUser(false);
       stageAudioRef.current?.playTrack(track);
@@ -357,20 +393,32 @@ export default function App() {
 
   const toggleRadioMusic = useCallback(() => {
     const station = RADIO_FREQUENCIES[radioFreqIdxRef.current] ?? RADIO_FREQUENCIES[0];
+    const track = STAGE_TRACKS[radioTrackIdxRef.current] ?? station.track;
     if (!radioPlayingRef.current) {
       soundRef.current?.unlock();
       // Sync stage visual/audio state off so stage & radio never overlap
       const stageTrack = STAGE_TRACKS[stageTrackIdxRef.current] ?? STAGE_TRACKS[0];
       engineRef.current?.setStagePlaybackState(stageTrack.title, stageTrack.artist, false);
       setStagePlaying(false);
-      stageAudioRef.current?.playRadioTrack(station.track);
+      stageAudioRef.current?.playRadioTrack(track);
       setRadioPlaying(true);
-      showToast(`Rádio Luanda (${station.frequencyMhz}): ${station.track.title}`);
+      const daily = triggerDailyTask(gameStateRef.current, 'listen_young_fine');
+      if (daily.ok) {
+        applyOutcome(
+          {
+            ...daily,
+            message: `${drivingLabelRef.current ? 'Rádio do Veículo' : 'Rádio Luanda'} (${station.frequencyMhz}): ${track.title} · ${daily.message}`,
+          },
+          true
+        );
+      } else {
+        showToast(`${drivingLabelRef.current ? 'Rádio do Veículo' : 'Rádio Luanda'} (${station.frequencyMhz}): ${track.title}`);
+      }
     } else {
       stopRadioMusic();
-      showToast('Rádio Luanda pausada.');
+      showToast(drivingLabelRef.current ? 'Rádio do veículo desligada.' : 'Rádio Luanda pausada.');
     }
-  }, [showToast, stopRadioMusic]);
+  }, [applyOutcome, showToast, stopRadioMusic]);
 
   const handleSelectRadioFrequency = useCallback(
     (nextIdx: number) => {
@@ -378,10 +426,15 @@ export default function App() {
       const normalized = ((Math.trunc(nextIdx) % len) + len) % len;
       setRadioFreqIdx(normalized);
       const station = RADIO_FREQUENCIES[normalized];
+      const nextTrackIdx = getStageTrackIndexForFrequency(normalized);
+      const track = STAGE_TRACKS[nextTrackIdx] ?? station.track;
+      setRadioTrackIdx(nextTrackIdx);
+      if (track.youtubeVideoId) setRadioAnchorVideoId(track.youtubeVideoId);
+
       if (radioPlayingRef.current) {
         soundRef.current?.unlock();
         setStagePlaying(false);
-        stageAudioRef.current?.playRadioTrack(station.track);
+        stageAudioRef.current?.playRadioTrack(track);
         showToast(`Rádio Luanda · ${station.frequencyMhz} (${station.stationName}) — Só toca YOUNG FINE!`);
       } else {
         showToast(`Sintonizado: ${station.frequencyMhz} · ${station.stationName} (YOUNG FINE)`);
@@ -389,6 +442,28 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handleNextRadioTrack = useCallback(() => {
+    const nextTrackIdx = getNextChannelTrackIndex(radioTrackIdxRef.current);
+    const track = STAGE_TRACKS[nextTrackIdx] ?? STAGE_TRACKS[0];
+    setRadioTrackIdx(nextTrackIdx);
+    if (track.youtubeVideoId) setRadioAnchorVideoId(track.youtubeVideoId);
+    soundRef.current?.unlock();
+    const stageTrack = STAGE_TRACKS[stageTrackIdxRef.current] ?? STAGE_TRACKS[0];
+    engineRef.current?.setStagePlaybackState(stageTrack.title, stageTrack.artist, false);
+    setStagePlaying(false);
+    stageAudioRef.current?.playRadioTrack(track);
+    setRadioPlaying(true);
+    const daily = triggerDailyTask(gameStateRef.current, 'listen_young_fine');
+    if (daily.ok) {
+      applyOutcome(
+        { ...daily, message: `@YOUNGFINE: ${track.title} · ${daily.message}` },
+        true
+      );
+    } else {
+      showToast(`A tocar @YOUNGFINE: ${track.title}`);
+    }
+  }, [applyOutcome, showToast]);
 
   const handleSetRadioVolume = useCallback((vol: number) => {
     const clamped = clamp(vol, 0, 1);
@@ -530,6 +605,15 @@ export default function App() {
           engineRef.current?.setCameraMode('sims_topdown');
           setCameraMode('sims_topdown');
         }
+        if (int.interiorId === 'market' || int.interiorId === 'restaurant') {
+          const marketTask = triggerDailyTask(gameStateRef.current, 'visit_market');
+          if (marketTask.ok) {
+            setGameState(marketTask.state);
+            soundRef.current?.playCoinChime();
+            showToast(`Entraste em: ${INTERIOR_META[int.interiorId].title} · ${marketTask.message}`);
+            return;
+          }
+        }
         showToast(`Entraste em: ${INTERIOR_META[int.interiorId].title}. Clica no chão ou nos móveis para interagir!`);
         return;
       }
@@ -578,8 +662,11 @@ export default function App() {
         const curInt = engineRef.current?.getActiveInterior();
         if (curInt === 'police') setActiveModal('police');
         else if (curInt === 'school') setActiveModal('study');
-        else if (curInt === 'market' || curInt === 'restaurant') setActiveModal('shop');
-        else if (curInt === 'civic') {
+        else if (curInt === 'market' || curInt === 'restaurant') {
+          const marketTask = triggerDailyTask(gameStateRef.current, 'visit_market');
+          if (marketTask.ok) applyOutcome(marketTask, true);
+          setActiveModal('shop');
+        } else if (curInt === 'civic') {
           setEventsInitialTab('elections');
           setActiveModal('events');
         } else {
@@ -613,6 +700,8 @@ export default function App() {
         setCaopSector(int.caopSector ?? 'caop_a');
         setActiveModal('caop_market');
       } else if (int.type === 'market' || int.type === 'restaurant') {
+        const marketTask = triggerDailyTask(gameStateRef.current, 'visit_market');
+        if (marketTask.ok) applyOutcome(marketTask, true);
         setActiveModal('shop');
       } else if (int.type === 'workshop' || int.type === 'farm') {
         setActiveModal('work');
@@ -721,12 +810,13 @@ export default function App() {
           const nextTime = (prev.timeOfDayMinutes + dtGameMinutes) % 1440;
           const wrapped = prev.timeOfDayMinutes + dtGameMinutes >= 1440 ? 1 : 0;
           engineRef.current?.setTimeOfDay(nextTime);
-          return {
+          const nextState: GameState = {
             ...prev,
             needs: stepNeeds(prev.needs, dtGameMinutes, isSprinting, isDriving),
             timeOfDayMinutes: nextTime,
             dayCount: prev.dayCount + wrapped,
           };
+          return wrapped > 0 ? ensureDailyTasksForDay(nextState) : nextState;
         });
       },
       onMinimapUpdate: (snap) => {
@@ -735,7 +825,42 @@ export default function App() {
       onInteractTrigger: handleOpenInteractable,
       onVehicleStateChange: (label) => {
         setDrivingLabel(label);
-        if (label) showToast(`Entraste em: ${label}. Usa WASD para conduzir e [F] para sair.`);
+        const transition = resolveCarRadioTransition({
+          radioPlaying: radioPlayingRef.current,
+          carRadioAutoStarted: carRadioAutoStartedRef.current,
+          enteringVehicle: Boolean(label),
+        });
+        carRadioAutoStartedRef.current = transition.nextCarRadioAutoStarted;
+
+        if (label) {
+          if (transition.shouldPlayRadio) {
+            soundRef.current?.unlock();
+            const stageTrack = STAGE_TRACKS[stageTrackIdxRef.current] ?? STAGE_TRACKS[0];
+            engineRef.current?.setStagePlaybackState(stageTrack.title, stageTrack.artist, false);
+            setStagePlaying(false);
+            const track = STAGE_TRACKS[radioTrackIdxRef.current] ?? STAGE_TRACKS[0];
+            stageAudioRef.current?.playRadioTrack(track);
+            setRadioPlaying(true);
+
+            const daily = triggerDailyTask(gameStateRef.current, 'listen_young_fine');
+            if (daily.ok) {
+              applyOutcome(
+                {
+                  ...daily,
+                  message: `A conduzir ${label} · Rádio do Veículo (@YOUNGFINE): ${track.title} · ${daily.message}`,
+                },
+                true
+              );
+            } else {
+              showToast(`A conduzir ${label} · Rádio do Veículo ligada (@YOUNGFINE: ${track.title})`);
+            }
+          } else {
+            showToast(`Entraste em: ${label}. Usa WASD para conduzir e [F] para sair.`);
+          }
+        } else if (!transition.shouldPlayRadio && radioPlayingRef.current) {
+          stopRadioMusic();
+          showToast('Saíste do veículo · Rádio do veículo desligada.');
+        }
       },
       onCriminalApproach: (encounter) => {
         if (screenStateRef.current !== 'playing') return;
@@ -780,6 +905,14 @@ export default function App() {
       onSitRejected: (msg) => {
         showToast(msg);
       },
+      onStageVideoTrackSync: (videoId) => {
+        const idx = findStageTrackIndexByVideoId(videoId);
+        if (idx >= 0) {
+          setStageTrackIdx(idx);
+          const track = STAGE_TRACKS[idx];
+          engineRef.current?.setStagePlaybackState(track.title, track.artist, stagePlayingRef.current);
+        }
+      },
     });
 
     engineRef.current = engine;
@@ -803,7 +936,7 @@ export default function App() {
       soundRef.current = null;
       stageAudioRef.current = null;
     };
-  }, [applyOutcome, handleOpenInteractable, showToast, stopStageMusic]);
+  }, [applyOutcome, handleOpenInteractable, showToast, stopRadioMusic, stopStageMusic]);
 
   // Sync live 3D CSS3D YouTube screen & spatial distance audio on Palco Young Fine
   useEffect(() => {
@@ -840,10 +973,36 @@ export default function App() {
     stageVideoOpen,
   ]);
 
-  // Sync offscreen Rádio Luanda real @YOUNGFINE audio bridge
+  // Sync offscreen Rádio Luanda real @YOUNGFINE audio bridge + listen for sequential video changes
   useEffect(() => {
     syncRadioIframePlayback(radioPlaying && screenState === 'playing', radioVolume, muted);
-  }, [muted, radioFreqIdx, radioPlaying, radioVolume, screenState, syncRadioIframePlayback]);
+  }, [muted, radioAnchorVideoId, radioFreqIdx, radioPlaying, radioVolume, screenState, syncRadioIframePlayback]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== radioIframeRef.current?.contentWindow) return;
+      if (typeof event.data !== 'string') return;
+      try {
+        const payload = JSON.parse(event.data) as {
+          info?: { playerState?: number; videoData?: { video_id?: string } };
+        };
+        const vid = payload?.info?.videoData?.video_id;
+        if (vid) {
+          const matchedIdx = findStageTrackIndexByVideoId(vid);
+          if (matchedIdx >= 0 && matchedIdx !== radioTrackIdxRef.current) {
+            setRadioTrackIdx(matchedIdx);
+          }
+        } else if (payload?.info?.playerState === 0 && radioPlayingRef.current) {
+          const nextIdx = getNextChannelTrackIndex(radioTrackIdxRef.current);
+          setRadioTrackIdx(nextIdx);
+        }
+      } catch {
+        // Ignore unrelated cross-frame payloads
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   // WebSocket Multiplayer Client lifecycle when playing
   useEffect(() => {
@@ -1082,7 +1241,8 @@ export default function App() {
 
   const currentStageTrack = STAGE_TRACKS[stageTrackIdx] ?? STAGE_TRACKS[0];
   const currentRadioStation = RADIO_FREQUENCIES[radioFreqIdx] ?? RADIO_FREQUENCIES[0];
-  const radioVideoId = currentRadioStation.track.youtubeVideoId ?? 'TbaP7d0sZ98';
+  const currentRadioTrack = STAGE_TRACKS[radioTrackIdx] ?? currentRadioStation.track;
+  const radioPlaylistIds = buildSequentialPlaylistIds(radioAnchorVideoId).join(',');
   const radioEmbedOrigin = typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
 
   return (
@@ -1090,23 +1250,32 @@ export default function App() {
       {/* Dedicated WebGL Mount Container isolated from React HUD updates */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Offscreen Real @YOUNGFINE YouTube Audio Bridge for Rádio Luanda */}
+      {/* Offscreen Real @YOUNGFINE YouTube Audio Bridge for Rádio Luanda / Car Radio (Sequential All-Channel Loop) */}
       {screenState === 'playing' && radioPlaying && (
         <iframe
           ref={radioIframeRef}
-          key={radioVideoId}
-          src={`https://www.youtube.com/embed/${radioVideoId}?enablejsapi=1&autoplay=1&mute=${muted ? 1 : 0}&playsinline=1&loop=1&playlist=${radioVideoId}&controls=0&rel=0&origin=${radioEmbedOrigin}`}
-          title={`Rádio Luanda @YOUNGFINE — ${currentRadioStation.track.title}`}
+          key={radioAnchorVideoId}
+          data-testid="radio-youtube-iframe"
+          src={`https://www.youtube.com/embed/${radioAnchorVideoId}?enablejsapi=1&autoplay=1&mute=${muted ? 1 : 0}&playsinline=1&loop=1&playlist=${radioPlaylistIds}&controls=0&rel=0&origin=${radioEmbedOrigin}`}
+          title={`Rádio Luanda @YOUNGFINE — ${currentRadioTrack.title}`}
           allow="autoplay; encrypted-media"
           aria-hidden="true"
           tabIndex={-1}
-          onLoad={() =>
+          onLoad={() => {
+            try {
+              radioIframeRef.current?.contentWindow?.postMessage(
+                JSON.stringify({ event: 'listening', id: 'radio_yt_bridge' }),
+                '*'
+              );
+            } catch {
+              // Ignore cross-origin before frame ready
+            }
             syncRadioIframePlayback(
               radioPlayingRef.current,
               radioVolumeRef.current,
               mutedRef.current
-            )
-          }
+            );
+          }}
           className="fixed -left-[9999px] top-0 w-64 h-36 opacity-0 pointer-events-none border-0"
         />
       )}
@@ -1182,6 +1351,7 @@ export default function App() {
             stageVolume={stageVolume}
             radioPlaying={radioPlaying}
             radioStation={currentRadioStation}
+            radioTrack={currentRadioTrack}
             playerEmote={playerEmote}
             cameraMode={cameraMode}
             activeInterior={activeInterior}
@@ -1204,6 +1374,10 @@ export default function App() {
               } else {
                 setFocusedNpcId(null);
                 setActiveModal(m);
+                if (m === 'shop') {
+                  const marketTask = triggerDailyTask(gameStateRef.current, 'visit_market');
+                  if (marketTask.ok) applyOutcome(marketTask, true);
+                }
                 if (m === 'social' && cloudUserRef.current) {
                   void fetchPublicProfiles()
                     .then((profiles) => setPublicResidents(profiles))
@@ -1222,6 +1396,7 @@ export default function App() {
             onNextStageTrack={handleNextStageTrack}
             onSetStageVolume={handleSetStageVolume}
             onToggleRadio={toggleRadioMusic}
+            onNextRadioTrack={handleNextRadioTrack}
             onSetPlayerEmote={handleSetPlayerEmote}
             onCaptureStagePhoto={handleCaptureStagePhoto}
           />
@@ -1353,8 +1528,10 @@ export default function App() {
             radioFreqIdx={radioFreqIdx}
             radioVolume={radioVolume}
             muted={muted}
+            activeTrack={currentRadioTrack}
             onTogglePlay={toggleRadioMusic}
             onSelectFrequency={handleSelectRadioFrequency}
+            onNextTrack={handleNextRadioTrack}
             onSetRadioVolume={handleSetRadioVolume}
             onToggleMute={() => {
               const nowMuted = soundRef.current?.toggleMute() ?? false;

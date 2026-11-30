@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { ESQUADRA_LOCATIONS, POLICE_PATROL_POSITIONS, YOUNG_FINE_STAGE_POS } from '../game/constants';
-import { computeSpatialStageVolume } from '../game/musicCatalog';
+import { buildSequentialPlaylistIds, computeSpatialStageVolume } from '../game/musicCatalog';
 import {
   type CriminalArrestStatus,
   evaluatePoliceCriminalPursuit,
@@ -61,6 +61,7 @@ export interface EngineCallbacks {
   onZungueiraConfiscated?: (info: { zungueiraName: string; policeName: string; zoneName: string }) => void;
   onSitStateChange?: (seatTitle: string | null) => void;
   onSitRejected?: (message: string) => void;
+  onStageVideoTrackSync?: (videoId: string) => void;
 }
 
 interface NPCRuntime {
@@ -267,7 +268,18 @@ export class WorldEngine {
     iframe.style.pointerEvents = 'none';
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
     const originParam = encodeURIComponent(window.location.origin);
-    iframe.src = `https://www.youtube.com/embed/${this.currentStageVideoId}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&loop=1&playlist=${this.currentStageVideoId}&controls=0&modestbranding=1&rel=0&origin=${originParam}`;
+    const playlistIds = buildSequentialPlaylistIds(this.currentStageVideoId).join(',');
+    iframe.src = `https://www.youtube.com/embed/${this.currentStageVideoId}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&loop=1&playlist=${playlistIds}&controls=0&modestbranding=1&rel=0&origin=${originParam}`;
+    iframe.addEventListener('load', () => {
+      try {
+        iframe.contentWindow?.postMessage(
+          JSON.stringify({ event: 'listening', id: 'stage_3d_yt' }),
+          '*'
+        );
+      } catch {
+        // Ignore cross-origin before frame ready
+      }
+    });
     stageScreenWrap.appendChild(iframe);
     this.stageVideoIframe = iframe;
 
@@ -486,7 +498,8 @@ export class WorldEngine {
       this.currentStageVideoId = opts.videoId;
       this.stageScreenWrap.style.backgroundImage = `url(https://i.ytimg.com/vi/${opts.videoId}/hqdefault.jpg)`;
       const originParam = encodeURIComponent(window.location.origin);
-      this.stageVideoIframe.src = `https://www.youtube.com/embed/${opts.videoId}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&loop=1&playlist=${opts.videoId}&controls=0&modestbranding=1&rel=0&origin=${originParam}`;
+      const playlistIds = buildSequentialPlaylistIds(opts.videoId).join(',');
+      this.stageVideoIframe.src = `https://www.youtube.com/embed/${opts.videoId}?enablejsapi=1&autoplay=1&mute=1&playsinline=1&loop=1&playlist=${playlistIds}&controls=0&modestbranding=1&rel=0&origin=${originParam}`;
       this.lastStageAudioCmdKey = '';
     }
     this.stageAudioAllowed = opts.shouldPlayAudio;
@@ -495,6 +508,25 @@ export class WorldEngine {
     this.stageOverlayBlocked = opts.overlayBlocked;
     this.syncStageCssVideo(true);
   }
+
+  private onWindowMessage = (event: MessageEvent) => {
+    if (event.source !== this.stageVideoIframe.contentWindow) return;
+    if (typeof event.data !== 'string') return;
+    try {
+      const payload = JSON.parse(event.data) as {
+        event?: string;
+        info?: { videoData?: { video_id?: string } };
+      };
+      const nextVid = payload?.info?.videoData?.video_id;
+      if (nextVid && nextVid !== this.currentStageVideoId) {
+        this.currentStageVideoId = nextVid;
+        this.stageScreenWrap.style.backgroundImage = `url(https://i.ytimg.com/vi/${nextVid}/hqdefault.jpg)`;
+        this.callbacks.onStageVideoTrackSync?.(nextVid);
+      }
+    } catch {
+      // Ignore unrelated non-JSON messages
+    }
+  };
 
   private postStageYouTubeCommand(func: string, args: unknown[] = []) {
     try {
@@ -555,6 +587,7 @@ export class WorldEngine {
   public setTimeOfDay(minutes: number) {
     this.timeOfDayMinutes = minutes;
     this.atmosphere.updateTimeOfDay(minutes, this.isSoftwareGl);
+    this.currentWorld?.updateNightLighting(this.atmosphere.getNightWeight());
   }
 
   public setHousingLevel(level: number) {
@@ -788,6 +821,7 @@ export class WorldEngine {
 
     const built = buildRegionWorld(region, this.textures, this.atmosphere);
     built.updatePlayerHouseVisual(housingLevel);
+    built.updateNightLighting(this.atmosphere.getNightWeight());
     this.scene.add(built.root);
     this.currentWorld = built;
 
@@ -1075,7 +1109,7 @@ export class WorldEngine {
     }
     if (this.screenState !== 'playing') return;
     const minDist = this.cameraMode === 'sims_topdown' ? 11.5 : 4.5;
-    const maxDist = this.cameraMode === 'sims_topdown' ? 36.0 : 16.5;
+    const maxDist = this.cameraMode === 'sims_topdown' ? 48.0 : 16.5;
     this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.008, minDist, maxDist);
   };
 
@@ -1083,6 +1117,7 @@ export class WorldEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('message', this.onWindowMessage);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -1093,6 +1128,7 @@ export class WorldEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('message', this.onWindowMessage);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -1923,6 +1959,31 @@ export class WorldEngine {
       _camTarget.z + Math.cos(this.camYaw) * horizDist
     );
 
+    // Pull third-person camera inside wall boundary if a building collider sits between target and camera
+    if (this.cameraMode === 'third_person' && !this.activeInterior) {
+      const dx = _camDesired.x - _camTarget.x;
+      const dz = _camDesired.z - _camTarget.z;
+      let safeT = 1.0;
+      const steps = 10;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const sx = _camTarget.x + dx * t;
+        const sz = _camTarget.z + dz * t;
+        const hit = this.currentWorld.colliders.some(
+          (c) => sx >= c.minX - 0.45 && sx <= c.maxX + 0.45 && sz >= c.minZ - 0.45 && sz <= c.maxZ + 0.45
+        );
+        if (hit) {
+          safeT = Math.max(0.24, (s - 1) / steps);
+          break;
+        }
+      }
+      if (safeT < 1.0) {
+        _camDesired.x = _camTarget.x + dx * safeT;
+        _camDesired.z = _camTarget.z + dz * safeT;
+        _camDesired.y = Math.max(py + 1.4, _camTarget.y + vertDist * Math.max(0.45, safeT));
+      }
+    }
+
     const targetFov =
       this.cameraMode === 'sims_topdown'
         ? 44
@@ -2073,8 +2134,7 @@ export class WorldEngine {
     for (const npc of this.npcs) npc.rig.dispose();
     for (const peer of this.remotePeers.values()) peer.rig.dispose();
     this.textures.dispose();
-    this.atmosphere.lampEmissiveMat.dispose();
-    this.atmosphere.windowGlowMat.dispose();
+    this.atmosphere.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

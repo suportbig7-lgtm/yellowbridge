@@ -12,6 +12,7 @@ import {
   drawYoungFineLedCanvas,
 } from './textures';
 import { createVehicleMesh, type VehicleInstance } from './vehicleMesh';
+import { buildCaopSuburb } from './caopBuilder';
 
 export interface BuiltRegionWorld {
   region: RegionId;
@@ -28,6 +29,7 @@ export interface BuiltRegionWorld {
   clickableMeshes: THREE.Object3D[];
   updateStageLed: (trackTitle: string, artist: string, isPlaying: boolean) => void;
   updatePlayerHouseVisual: (level: number) => void;
+  updateNightLighting: (nightWeight: number) => void;
   groundHeightAt: (x: number, z: number) => number;
   dispose: () => void;
 }
@@ -47,6 +49,8 @@ export function buildRegionWorld(
   const stageSpotBeams: THREE.Mesh[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
   const clickableMeshes: THREE.Object3D[] = [];
+  const nightLights: THREE.PointLight[] = [];
+  const nightPoolMats: THREE.MeshBasicMaterial[] = [];
   let updateStageLed = (_trackTitle: string, _artist: string, _isPlaying: boolean) => {};
   const disposableTextures: THREE.Texture[] = [];
   const disposableMaterials: THREE.Material[] = [];
@@ -2256,8 +2260,6 @@ export function buildRegionWorld(
       { x: -10, z: -16 },
       { x: 10, z: -16 },
       { x: 10, z: 10 },
-      { x: 32, z: 14 },
-      { x: 50, z: 14 },
     ]);
 
     const streetSedan = createVehicleMesh('sedan', '#252B36', textures.contactShadow);
@@ -2279,241 +2281,23 @@ export function buildRegionWorld(
     });
 
     // ============================================================
-    // 6. SUBURBAN SECTOR ADJACENT EAST OF YOUNG FINE: CAOP A, CAOP B & CAOP C (X = +24 .. +94)
+    // 6. SUBURBAN SECTOR ADJACENT EAST OF YOUNG FINE: CAOP A, CAOP B & CAOP C
     // ============================================================
-    const caopGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(88, 90),
-      trackMat(new THREE.MeshStandardMaterial({ map: textures.redEarth, color: '#ffffff', roughness: 0.94 }))
-    );
-    caopGround.rotation.x = -Math.PI / 2;
-    caopGround.position.set(66, 0.015, 0);
-    caopGround.receiveShadow = true;
-    caopGround.userData.walkableGround = true;
-    walkableMeshes.push(caopGround);
-    root.add(caopGround);
-
-    // Connecting Road East ("Rua da CAOP A · B · C") from Young Fine Boulevard (X=+7..+94, Z=0)
-    const caopRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(88, 7.2),
-      trackMat(new THREE.MeshStandardMaterial({ map: textures.cobble, color: '#6E665E', roughness: 0.88 }))
-    );
-    caopRoad.rotation.x = -Math.PI / 2;
-    caopRoad.position.set(50, 0.04, 0);
-    caopRoad.receiveShadow = true;
-    caopRoad.userData.walkableGround = true;
-    walkableMeshes.push(caopRoad);
-    root.add(caopRoad);
-
-    // North-South side alleys inside CAOP B & CAOP C
-    for (const ax of [37, 56, 76, 84]) {
-      const alley = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.4, 46),
-        trackMat(new THREE.MeshStandardMaterial({ color: '#5A4A3E', roughness: 0.94 }))
-      );
-      alley.rotation.x = -Math.PI / 2;
-      alley.position.set(ax, 0.03, 0);
-      alley.userData.walkableGround = true;
-      walkableMeshes.push(alley);
-      root.add(alley);
-    }
-
-    // Overhead / roadside zone signboards for CAOP A, CAOP B, CAOP C
-    const caopSigns: Array<{ x: number; z: number; title: string; col: string }> = [
-      { x: 27, z: -4.2, title: 'CAOP A · COMÉRCIO', col: '#F4C430' },
-      { x: 47, z: -4.2, title: 'CAOP B · PRAÇA & NAMORO', col: '#39A879' },
-      { x: 67, z: -4.2, title: 'CAOP C · BECOS (PERIGO)', col: '#E05A47' },
-    ];
-    for (const cs of caopSigns) {
-      const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.6, 8), steelMat);
-      pL.position.set(cs.x, 1.8, cs.z);
-      const sTex = createSignTexture(cs.title, '#17191F', cs.col);
-      disposableTextures.push(sTex);
-      const board = new THREE.Mesh(
-        new THREE.BoxGeometry(4.8, 0.95, 0.14),
-        trackMat(new THREE.MeshStandardMaterial({ map: sTex, roughness: 0.35 }))
-      );
-      board.position.set(cs.x, 3.4, cs.z);
-      board.rotation.y = Math.PI / 2;
-      root.add(pL, board);
-    }
-
-    // --- CAOP A (X = 28..45): Transition Shops, Fiscalizacao Post & Trade Booth ---
-    addCompositeBuilding({
-      id: 'bldg_caop_a_loja',
-      x: 36,
-      z: -13,
-      w: 10,
-      h: 4.5,
-      d: 8,
-      wallColor: '#E0B973',
-      roofType: 'tin',
-      signTitle: 'CAOP A · Comércio',
-      signColor: '#17191F',
-      facing: 'south',
-      hasVeranda: true,
+    buildCaopSuburb({
+      root,
+      textures,
+      atmosphere,
+      walkableMeshes,
+      clickableMeshes,
+      trackMat,
+      disposableTextures,
+      addBoxCollider,
+      addInteractableMarker,
+      addStreetKiosk,
+      addStreetLamp,
+      nightLights,
+      nightPoolMats,
     });
-    addStreetKiosk('kiosk_caop_a_1', 31, 10, 'Artigos CAOP A', '#F4C430');
-    addStreetKiosk('kiosk_caop_a_2', 41, 10, 'Posto Fiscal CAOP', '#4AAEE8');
-    addInteractableMarker({
-      id: 'int_caop_a_market',
-      region: 'young_fine',
-      type: 'caop_market',
-      title: 'Banca Comercial · CAOP A',
-      subtitle: 'Comprar & vender artigos (cuidado com a fiscalização)',
-      x: 36,
-      z: -6.2,
-      radius: 3.4,
-      caopSector: 'caop_a',
-    });
-
-    // --- CAOP B (X = 48..66): Tin-roof suburban homes & Esplanada dos Namorados ---
-    addCompositeBuilding({
-      id: 'bldg_caop_b_casa1',
-      x: 52,
-      z: -14,
-      w: 8.5,
-      h: 3.8,
-      d: 7.5,
-      wallColor: '#D6946B',
-      roofType: 'tin',
-      facing: 'south',
-      hasVeranda: true,
-    });
-    addCompositeBuilding({
-      id: 'bldg_caop_b_casa2',
-      x: 62,
-      z: -14,
-      w: 8,
-      h: 3.6,
-      d: 7,
-      wallColor: '#9BAEC2',
-      roofType: 'tin',
-      facing: 'south',
-    });
-    addInteractableMarker({
-      id: 'int_caop_b_market',
-      region: 'young_fine',
-      type: 'caop_market',
-      title: 'Mercado da CAOP B',
-      subtitle: 'Revender mercadorias (+14% margem)',
-      x: 52,
-      z: -7.5,
-      radius: 3.1,
-      caopSector: 'caop_b',
-    });
-
-    // Esplanada dos Namorados (CAOP B Plaza with romantic lighting & 2 sittable benches)
-    const plazaPad = new THREE.Mesh(
-      new THREE.BoxGeometry(11.5, 0.12, 9.5),
-      trackMat(new THREE.MeshStandardMaterial({ map: textures.sidewalk, color: '#D9CBB6', roughness: 0.78 }))
-    );
-    plazaPad.position.set(56, 0.06, 11.5);
-    plazaPad.receiveShadow = true;
-    root.add(plazaPad);
-
-    const esplanadaSignTex = createSignTexture('ESPLANADA DOS NAMORADOS · CAOP B', '#261428', '#F4C430');
-    disposableTextures.push(esplanadaSignTex);
-    const esplanadaArch = new THREE.Mesh(
-      new THREE.BoxGeometry(6.2, 0.85, 0.18),
-      trackMat(new THREE.MeshStandardMaterial({ map: esplanadaSignTex, emissive: '#35163B', emissiveIntensity: 0.35 }))
-    );
-    esplanadaArch.position.set(56, 3.1, 7.2);
-    root.add(esplanadaArch);
-
-    const caopBenches: Array<{ id: string; title: string; bx: number; bz: number; rot: number; markerX: number; markerZ: number }> = [
-      { id: 'int_caop_b_bench_1', title: 'Banco dos Namorados · Oeste', bx: 53.2, bz: 11.5, rot: Math.PI / 2, markerX: 54.4, markerZ: 11.5 },
-      { id: 'int_caop_b_bench_2', title: 'Banco dos Namorados · Leste', bx: 58.8, bz: 11.5, rot: -Math.PI / 2, markerX: 57.6, markerZ: 11.5 },
-    ];
-    for (const cb of caopBenches) {
-      const bench = new THREE.Group();
-      bench.position.set(cb.bx, 0.12, cb.bz);
-      bench.rotation.y = cb.rot;
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.72), woodMat);
-      seat.position.y = 0.45;
-      const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.1), woodMat);
-      back.position.set(0, 0.8, -0.32);
-      const lL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.45, 0.68), steelMat);
-      lL.position.set(-0.9, 0.22, 0);
-      const lR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.45, 0.68), steelMat);
-      lR.position.set(0.9, 0.22, 0);
-      bench.add(seat, back, lL, lR);
-      const pt: InteractablePoint = {
-        id: cb.id,
-        region: 'young_fine',
-        type: 'bench',
-        title: cb.title,
-        subtitle: 'Sentar na Esplanada da CAOP B (+14 Energia)',
-        x: cb.markerX,
-        z: cb.markerZ,
-        radius: 2.4,
-        seatX: cb.bx,
-        seatZ: cb.bz,
-        seatRotY: cb.rot,
-      };
-      bench.traverse((c) => {
-        c.userData.interactable = pt;
-      });
-      clickableMeshes.push(bench);
-      root.add(bench);
-      addInteractableMarker(pt);
-    }
-
-    // --- CAOP C (X = 68..90): Dense dark narrow alleys, zinc shacks, parallel market & night dangers ---
-    const caopCStructures = [
-      { id: 'bldg_caop_c_1', x: 73, z: -13.5, w: 7.5, h: 3.4, d: 7, c: '#7A7670', f: 'south' as const },
-      { id: 'bldg_caop_c_2', x: 84, z: -16.5, w: 7.5, h: 3.6, d: 6.5, c: '#656970', f: 'west' as const },
-      { id: 'bldg_caop_c_3', x: 73, z: 14, w: 7.5, h: 3.5, d: 6.5, c: '#8F6A52', f: 'north' as const },
-      { id: 'bldg_caop_c_4', x: 85, z: 14.5, w: 8, h: 3.8, d: 7, c: '#5B626C', f: 'north' as const },
-    ];
-    for (const s of caopCStructures) {
-      addCompositeBuilding({
-        id: s.id,
-        x: s.x,
-        z: s.z,
-        w: s.w,
-        h: s.h,
-        d: s.d,
-        wallColor: s.c,
-        roofType: 'tin',
-        facing: s.f,
-      });
-    }
-
-    // Alley cover walls in CAOP C & CAOP B where corner robbers lean
-    const alleyWallMat = trackMat(new THREE.MeshStandardMaterial({ color: '#585552', roughness: 0.9 }));
-    for (const [wx, wz, ww, wd] of [
-      [64, -19, 4.5, 0.7],
-      [78, 15.5, 5.2, 0.7],
-      [85, -10.5, 0.7, 5.0],
-    ]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.3, wd), alleyWallMat);
-      wall.position.set(wx, 1.15, wz);
-      wall.castShadow = true;
-      root.add(wall);
-      addBoxCollider(`caop_wall_${wx}_${wz}`, wx, wz, ww, wd);
-    }
-
-    addStreetKiosk('kiosk_caop_c', 76, -5.8, 'Mercado Paralelo CAOP C', '#E05A47');
-    addInteractableMarker({
-      id: 'int_caop_c_market',
-      region: 'young_fine',
-      type: 'caop_market',
-      title: 'Banca do Beco · CAOP C',
-      subtitle: 'Venda de alto lucro (+32%) — Cuidado com polícia e noite!',
-      x: 76,
-      z: -2.2,
-      radius: 3.2,
-      caopSector: 'caop_c',
-    });
-
-    // CAOP streetlamps (CAOP A well lit, CAOP B half lit, CAOP C mostly unlit for night danger)
-    addStreetLamp(32, -4.5, 1, true);
-    addStreetLamp(42, 4.5, -1, true);
-    addStreetLamp(54, -4.5, 1, true);
-    addStreetLamp(60, 14.5, -1, true);
-    addStreetLamp(72, -4.5, 1, false);
-    addStreetLamp(80, 4.5, -1, false);
-    addStreetLamp(86, -4.5, 1, false);
   } else {
     // REGION 5: HUAMBO — PLANALTO CENTRAL RURAL
     groundHeightAt = (x: number, z: number) => {
@@ -2779,6 +2563,18 @@ export function buildRegionWorld(
 
   addRegionCollectibles();
 
+  const updateNightLighting = (nightWeight: number) => {
+    for (const l of nightLights) {
+      l.intensity = nightWeight * 32.0;
+    }
+    for (const pm of nightPoolMats) {
+      const baseOpacity = typeof pm.userData.baseOpacity === 'number' ? pm.userData.baseOpacity : 0.56;
+      pm.opacity = nightWeight * baseOpacity;
+      pm.visible = nightWeight > 0.05;
+    }
+  };
+  updateNightLighting(atmosphere.getNightWeight());
+
   return {
     region,
     root,
@@ -2794,6 +2590,7 @@ export function buildRegionWorld(
     clickableMeshes,
     updateStageLed,
     updatePlayerHouseVisual,
+    updateNightLighting,
     groundHeightAt,
     dispose: () => {
       root.traverse((obj) => {

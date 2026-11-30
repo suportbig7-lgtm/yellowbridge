@@ -1,3 +1,4 @@
+import { generateDailyTasksForDay } from './dailyTasks';
 import type {
   CatalogItem,
   CharacterAppearance,
@@ -1955,6 +1956,7 @@ export function createInitialGameState(
       { id: 'obj_events', title: 'Participar num Evento / Eleição na Cidade', completed: false, rewardKz: 4000 },
       { id: 'obj_travel', title: 'Explorar Angola (Visitar Viana e Huambo)', completed: false, rewardKz: 4000 },
     ],
+    dailyTasks: generateDailyTasksForDay(1),
     skills: {
       mecanica: 1,
       comercio: 1,
@@ -2007,5 +2009,11 @@ export function normalizeGameState(raw: Partial<GameState>): GameState {
       const prev = raw.objectives?.find((o) => o.id === def.id);
       return prev ? prev : def;
     }),
+    dailyTasks:
+      Array.isArray(raw.dailyTasks) &&
+      raw.dailyTasks.length > 0 &&
+      raw.dailyTasks[0]?.day === (typeof raw.dayCount === 'number' ? raw.dayCount : 1)
+        ? raw.dailyTasks
+        : generateDailyTasksForDay(typeof raw.dayCount === 'number' ? raw.dayCount : 1),
   };
 }

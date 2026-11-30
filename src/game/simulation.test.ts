@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAOP_GOODS, createInitialGameState, HAIR_STYLES, MARKET_CATALOG, ZUNGUEIRA_CATALOG } from './constants';
 import {
+  buildSequentialPlaylistIds,
   computeSpatialStageVolume,
+  findStageTrackIndexByVideoId,
+  getNextChannelTrackIndex,
+  getStageTrackIndexForFrequency,
   isYoungFineExclusiveTrack,
   RADIO_FREQUENCIES,
+  resolveCarRadioTransition,
   STAGE_TRACKS,
   tuneRadioFrequency,
   YOUNG_FINE_VIDEOS_URL,
@@ -18,8 +23,10 @@ import {
   calculateScaledRobberyAmount,
   canTriggerRobbery,
   collectWorldItem,
+  completeDailyTask,
   cookAtHome,
   CRIMINAL_DETENTION_COOLDOWN_MS,
+  ensureDailyTasksForDay,
   evaluatePoliceCriminalPursuit,
   evaluateSecurityAtPosition,
   evaluateZungueiraEnforcement,
@@ -28,6 +35,7 @@ import {
   findRestrictedVendZone,
   flirtOrDateNPC,
   formatGameClock,
+  generateDailyTasksForDay,
   getDayPhase,
   getRomanceTierLabel,
   performWorkShift,
@@ -40,9 +48,11 @@ import {
   sellAtCaopMarket,
   sellCollectibleItem,
   showerAtHome,
+  socializeWithNPC,
   stepNeeds,
   studyCourse,
   travelToRegion,
+  triggerDailyTask,
   upgradeHousing,
   visitHospital,
   visitYoungFineConcert,
@@ -585,6 +595,97 @@ test('evaluatePoliceCriminalPursuit chases spotted criminals, escorts to Esquadr
   assert.ok(HAIR_STYLES.some((h) => h.id === 'locs'));
   assert.ok(HAIR_STYLES.some((h) => h.id === 'buzz'));
 });
+
+test('Daily Tasks Diary generates Day 1 suggestions, awards XP once per task, and refreshes on new days', () => {
+  const day1 = createInitialGameState();
+  assert.equal(day1.dailyTasks.length, 3);
+  assert.equal(day1.dailyTasks[0].title, 'Visitar o mercado');
+  assert.equal(day1.dailyTasks[1].title, 'Socializar com um vizinho');
+  assert.equal(day1.dailyTasks[0].completed, false);
+
+  // Socializing marks "Socializar com um vizinho" complete and grants +15 action XP + +25 daily XP
+  const talked = socializeWithNPC(day1, 'npc_1', 'Vizinha Ana');
+  assert.equal(talked.ok, true);
+  assert.equal(
+    talked.state.dailyTasks.find((t) => t.kind === 'socialize')?.completed,
+    true
+  );
+  assert.equal(talked.state.xp, 15 + 25);
+
+  // Triggering the same daily task again on the same day does not double-award XP
+  const duplicate = triggerDailyTask(talked.state, 'socialize');
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.state.xp, 40);
+
+  // Triggering market visit awards +25 XP
+  const visited = triggerDailyTask(talked.state, 'visit_market');
+  assert.equal(visited.ok, true);
+  assert.equal(visited.state.dailyTasks.find((t) => t.kind === 'visit_market')?.completed, true);
+  assert.equal(visited.state.xp, 65);
+
+  // Day rollover generates a fresh set of 3 incomplete tasks for Day 2
+  const day2 = ensureDailyTasksForDay({ ...visited.state, dayCount: 2 });
+  assert.equal(day2.dailyTasks.length, 3);
+  assert.equal(day2.dailyTasks[0].day, 2);
+  assert.ok(day2.dailyTasks.every((t) => !t.completed));
+
+  // Level-up works when daily task XP pushes past threshold
+  const nearLvl = { ...createInitialGameState(), xp: 105 };
+  const lvlUp = completeDailyTask(nearLvl, 'visit_market');
+  assert.equal(lvlUp.leveledUp, true);
+  assert.equal(lvlUp.state.level, 2);
+  assert.equal(lvlUp.state.xp, 10);
+
+  assert.equal(generateDailyTasksForDay(3).length, 3);
+});
+
+test('sequential @YOUNGFINE playlist includes all channel tracks in order and Car Radio transitions preserve manual state', () => {
+  const allIds = buildSequentialPlaylistIds(0);
+  assert.equal(allIds.length, STAGE_TRACKS.length);
+  assert.equal(new Set(allIds).size, STAGE_TRACKS.length);
+  assert.equal(allIds[0], STAGE_TRACKS[0].youtubeVideoId);
+
+  const fromThird = buildSequentialPlaylistIds(STAGE_TRACKS[2].youtubeVideoId!);
+  assert.equal(fromThird.length, STAGE_TRACKS.length);
+  assert.equal(fromThird[0], STAGE_TRACKS[2].youtubeVideoId);
+  assert.equal(fromThird[fromThird.length - 1], STAGE_TRACKS[1].youtubeVideoId);
+
+  assert.equal(findStageTrackIndexByVideoId(STAGE_TRACKS[5].youtubeVideoId!), 5);
+  assert.equal(getNextChannelTrackIndex(STAGE_TRACKS.length - 1), 0);
+  assert.equal(getStageTrackIndexForFrequency(2), 2);
+
+  // Car Radio: entering vehicle starts radio automatically; exiting stops auto-started radio
+  const enterCar = resolveCarRadioTransition({
+    radioPlaying: false,
+    carRadioAutoStarted: false,
+    enteringVehicle: true,
+  });
+  assert.equal(enterCar.shouldPlayRadio, true);
+  assert.equal(enterCar.nextCarRadioAutoStarted, true);
+
+  const exitCar = resolveCarRadioTransition({
+    radioPlaying: true,
+    carRadioAutoStarted: enterCar.nextCarRadioAutoStarted,
+    enteringVehicle: false,
+  });
+  assert.equal(exitCar.shouldPlayRadio, false);
+  assert.equal(exitCar.nextCarRadioAutoStarted, false);
+
+  // Manual phone radio stays playing after exiting vehicle
+  const enterWithPhoneRadio = resolveCarRadioTransition({
+    radioPlaying: true,
+    carRadioAutoStarted: false,
+    enteringVehicle: true,
+  });
+  assert.equal(enterWithPhoneRadio.nextCarRadioAutoStarted, false);
+  const exitWithPhoneRadio = resolveCarRadioTransition({
+    radioPlaying: true,
+    carRadioAutoStarted: false,
+    enteringVehicle: false,
+  });
+  assert.equal(exitWithPhoneRadio.shouldPlayRadio, true);
+});
+
 
 
 

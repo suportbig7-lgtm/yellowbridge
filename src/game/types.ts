@@ -72,6 +72,25 @@ export interface ObjectiveItem {
   rewardKz: number;
 }
 
+export type DailyTaskKind =
+  | 'visit_market'
+  | 'socialize'
+  | 'work_shift'
+  | 'study_course'
+  | 'listen_young_fine'
+  | 'caop_or_zungueira'
+  | 'rest_seat';
+
+export interface DailyTaskItem {
+  id: string;
+  day: number;
+  kind: DailyTaskKind;
+  title: string;
+  hint: string;
+  xpReward: number;
+  completed: boolean;
+}
+
 export interface PlayerSkills {
   mecanica: number;
   comercio: number;
@@ -161,6 +180,7 @@ export interface GameState {
   needs: PlayerNeeds;
   inventory: InventoryItem[];
   objectives: ObjectiveItem[];
+  dailyTasks: DailyTaskItem[];
   skills: PlayerSkills;
   housingLevel: number;
   friendships: Record<string, number>;

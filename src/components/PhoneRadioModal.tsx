@@ -10,6 +10,7 @@ import {
   Play,
   Radio,
   Signal,
+  SkipForward,
   Smartphone,
   Volume2,
   VolumeX,
@@ -17,12 +18,14 @@ import {
 } from 'lucide-react';
 import { REGION_META } from '../game/constants';
 import {
+  buildSequentialPlaylistIds,
   isYoungFineExclusiveTrack,
   RADIO_FREQUENCIES,
+  STAGE_TRACKS,
   YOUNG_FINE_VIDEOS_URL,
 } from '../game/musicCatalog';
 import { formatGameClock, formatKwanza } from '../game/simulation';
-import type { GameState } from '../game/types';
+import type { GameState, StageTrackDef } from '../game/types';
 
 interface PhoneRadioModalProps {
   open: boolean;
@@ -31,8 +34,10 @@ interface PhoneRadioModalProps {
   radioFreqIdx: number;
   radioVolume: number;
   muted: boolean;
+  activeTrack?: StageTrackDef;
   onTogglePlay: () => void;
   onSelectFrequency: (idx: number) => void;
+  onNextTrack?: () => void;
   onSetRadioVolume: (vol: number) => void;
   onToggleMute: () => void;
   onClose: () => void;
@@ -45,8 +50,10 @@ export function PhoneRadioModal({
   radioFreqIdx,
   radioVolume,
   muted,
+  activeTrack,
   onTogglePlay,
   onSelectFrequency,
+  onNextTrack,
   onSetRadioVolume,
   onToggleMute,
   onClose,
@@ -56,8 +63,13 @@ export function PhoneRadioModal({
   if (!open) return null;
 
   const activeStation = RADIO_FREQUENCIES[radioFreqIdx] ?? RADIO_FREQUENCIES[0];
+  const displayTrack = activeTrack ?? activeStation.track;
   const regionName = REGION_META[gameState.region]?.name ?? 'Luanda';
-  const exclusiveOk = isYoungFineExclusiveTrack(activeStation.track);
+  const exclusiveOk = isYoungFineExclusiveTrack(displayTrack);
+  const seqPlaylistIds = buildSequentialPlaylistIds(displayTrack.youtubeVideoId ?? 'TbaP7d0sZ98').join(',');
+  const seqClipUrl = displayTrack.youtubeVideoId
+    ? `https://www.youtube.com/embed/${displayTrack.youtubeVideoId}?autoplay=1&loop=1&playlist=${seqPlaylistIds}&rel=0&playsinline=1`
+    : displayTrack.videoEmbedUrl;
   const prevIdx = (radioFreqIdx - 1 + RADIO_FREQUENCIES.length) % RADIO_FREQUENCIES.length;
   const nextIdx = (radioFreqIdx + 1) % RADIO_FREQUENCIES.length;
 
@@ -168,12 +180,12 @@ export function PhoneRadioModal({
               </div>
             </div>
 
-            {/* Now Playing Track Box (Strictly Young Fine) */}
+            {/* Now Playing Track Box (Strictly Young Fine · Sequential Channel Loop) */}
             <div className="rounded-xl bg-[#12141D] border border-[#E8E5DC]/12 p-2.5 flex items-center gap-2.5">
-              {activeStation.track.thumbnailUrl ? (
+              {displayTrack.thumbnailUrl ? (
                 <img
-                  src={activeStation.track.thumbnailUrl}
-                  alt={activeStation.track.title}
+                  src={displayTrack.thumbnailUrl}
+                  alt={displayTrack.title}
                   className="w-12 h-12 rounded-lg object-cover border border-[#F4C430]/35 shrink-0"
                 />
               ) : (
@@ -183,10 +195,13 @@ export function PhoneRadioModal({
               )}
               <div className="min-w-0 flex-1">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#F4C430] truncate">
-                  {activeStation.track.artist} · {activeStation.track.bpm} BPM
+                  {displayTrack.artist} · {displayTrack.bpm} BPM
                 </div>
                 <div className="text-xs font-semibold text-[#E8E5DC] line-clamp-2 leading-snug">
-                  {activeStation.track.title}
+                  {displayTrack.title}
+                </div>
+                <div className="text-[10px] text-[#5CE0A8]/90 truncate mt-0.5">
+                  Sequência automática · {STAGE_TRACKS.length} faixas @YOUNGFINE
                 </div>
               </div>
             </div>
@@ -216,8 +231,20 @@ export function PhoneRadioModal({
                 }`}
               >
                 {radioPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                {radioPlaying ? 'Pausar Rádio Luanda' : 'Tocar Young Fine'}
+                {radioPlaying ? 'Pausar Rádio' : 'Tocar Young Fine'}
               </button>
+
+              {onNextTrack && (
+                <button
+                  type="button"
+                  aria-label="Avançar para próxima faixa Young Fine"
+                  onClick={onNextTrack}
+                  className="h-10 px-2.5 rounded-xl bg-[#252B36] border border-[#E8E5DC]/15 flex items-center justify-center gap-1 text-[11px] font-bold text-[#E8E5DC] hover:border-[#F4C430] cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5 text-[#F4C430]" />
+                  Faixa
+                </button>
+              )}
 
               <button
                 type="button"
@@ -301,12 +328,12 @@ export function PhoneRadioModal({
               </a>
             </div>
 
-            {showVideoEmbed && activeStation.track.videoEmbedUrl && (
+            {showVideoEmbed && seqClipUrl && (
               <div className="w-full aspect-video rounded-lg overflow-hidden bg-[#0B0D13] border border-[#C548E8]/40">
                 <iframe
-                  key={activeStation.track.videoEmbedUrl}
-                  src={activeStation.track.videoEmbedUrl}
-                  title={activeStation.track.title}
+                  key={seqClipUrl}
+                  src={seqClipUrl}
+                  title={displayTrack.title}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   className="w-full h-full border-0"

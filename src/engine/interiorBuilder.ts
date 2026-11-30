@@ -812,6 +812,7 @@ export function buildInteriorWorld(
     clickableMeshes,
     updateStageLed: () => {},
     updatePlayerHouseVisual: () => {},
+    updateNightLighting: () => {},
     groundHeightAt: () => 0,
     dispose: () => {
       root.traverse((obj) => {

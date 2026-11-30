@@ -8,12 +8,20 @@ import {
   RESTRICTED_VEND_ZONES,
   SECURITY_ZONES,
 } from './constants';
+import {
+  applyXpGain,
+  completeDailyTask,
+  ensureDailyTasksForDay,
+  generateDailyTasksForDay,
+  xpNeededForNextLevel,
+} from './dailyTasks';
 import type {
   AABBCollider,
   CatalogItem,
   CollectiblePoint,
   CrimeIncident,
   CriminalEncounter,
+  DailyTaskKind,
   GameState,
   InteractablePoint,
   ObjectiveItem,
@@ -23,6 +31,14 @@ import type {
   RestrictedVendZone,
   SecurityLevel,
 } from './types';
+
+export {
+  applyXpGain,
+  completeDailyTask,
+  ensureDailyTasksForDay,
+  generateDailyTasksForDay,
+  xpNeededForNextLevel,
+};
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -55,24 +71,37 @@ export function isNightHours(totalMinutes: number): boolean {
   return mins >= 18 * 60 + 30 || mins < 6 * 60;
 }
 
-export function xpNeededForNextLevel(level: number): number {
-  return Math.max(100, level * 120);
+export function withDailyTask(outcome: ActionOutcome, kind: DailyTaskKind): ActionOutcome {
+  if (!outcome.ok) return outcome;
+  const daily = completeDailyTask(outcome.state, kind);
+  if (!daily.completedTask) {
+    return {
+      ...outcome,
+      state: daily.state,
+    };
+  }
+  const extra = ` · Tarefa diária "${daily.completedTask.title}" (+${daily.completedTask.xpReward} XP${
+    daily.leveledUp ? ` · Subiste para Nível ${daily.state.level}!` : ''
+  })`;
+  return {
+    ...outcome,
+    message: `${outcome.message}${extra}`,
+    state: daily.state,
+  };
 }
 
-export function applyXpGain(
-  level: number,
-  xp: number,
-  gainXp: number
-): { level: number; xp: number; leveledUp: boolean } {
-  let curLevel = Math.max(1, level);
-  let curXp = Math.max(0, xp) + Math.max(0, Math.round(gainXp));
-  let leveledUp = false;
-  while (curXp >= xpNeededForNextLevel(curLevel)) {
-    curXp -= xpNeededForNextLevel(curLevel);
-    curLevel += 1;
-    leveledUp = true;
+export function triggerDailyTask(state: GameState, kind: DailyTaskKind): ActionOutcome {
+  const daily = completeDailyTask(state, kind);
+  if (!daily.completedTask) {
+    return { ok: false, message: '', state: daily.state };
   }
-  return { level: curLevel, xp: curXp, leveledUp };
+  return {
+    ok: true,
+    message: `Tarefa diária concluída: ${daily.completedTask.title} (+${daily.completedTask.xpReward} XP${
+      daily.leveledUp ? ` · Nível ${daily.state.level}!` : ''
+    })`,
+    state: daily.state,
+  };
 }
 
 export function stepNeeds(
@@ -155,29 +184,32 @@ export function performWorkShift(state: GameState, jobId: string): ActionOutcome
   const nextTime = (state.timeOfDayMinutes + 120) % 1440;
   const wrappedDay = state.timeOfDayMinutes + 120 >= 1440 ? 1 : 0;
 
-  return {
-    ok: true,
-    message: `Turno concluído em ${job.locationName}! Recebeste ${formatKwanza(totalPay)}${
-      bonusKz > 0 ? ` (+${formatKwanza(bonusKz)} bónus de objectivo!)` : ''
-    }${prog.leveledUp ? ` · Subiste para Nível ${prog.level}!` : '.'}`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz + totalPay + bonusKz,
-      level: prog.level,
-      xp: prog.xp,
-      communityRep: state.communityRep + 2,
-      needs: {
-        ...state.needs,
-        energy: clamp(state.needs.energy - job.energyCost, 0, 100),
-        hunger: clamp(state.needs.hunger - job.hungerCost, 0, 100),
-        thirst: clamp(state.needs.thirst - job.thirstCost, 0, 100),
-        hygiene: clamp(state.needs.hygiene - 10, 0, 100),
-      },
-      objectives,
-      timeOfDayMinutes: nextTime,
-      dayCount: state.dayCount + wrappedDay,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Turno concluído em ${job.locationName}! Recebeste ${formatKwanza(totalPay)}${
+        bonusKz > 0 ? ` (+${formatKwanza(bonusKz)} bónus de objectivo!)` : ''
+      }${prog.leveledUp ? ` · Subiste para Nível ${prog.level}!` : '.'}`,
+      state: ensureDailyTasksForDay({
+        ...state,
+        moneyKz: state.moneyKz + totalPay + bonusKz,
+        level: prog.level,
+        xp: prog.xp,
+        communityRep: state.communityRep + 2,
+        needs: {
+          ...state.needs,
+          energy: clamp(state.needs.energy - job.energyCost, 0, 100),
+          hunger: clamp(state.needs.hunger - job.hungerCost, 0, 100),
+          thirst: clamp(state.needs.thirst - job.thirstCost, 0, 100),
+          hygiene: clamp(state.needs.hygiene - 10, 0, 100),
+        },
+        objectives,
+        timeOfDayMinutes: nextTime,
+        dayCount: state.dayCount + wrappedDay,
+      }),
     },
-  };
+    'work_shift'
+  );
 }
 
 export function buyItem(state: GameState, item: CatalogItem, consumeNow = false): ActionOutcome {
@@ -198,15 +230,18 @@ export function buyItem(state: GameState, item: CatalogItem, consumeNow = false)
       hygiene: state.needs.hygiene,
       social: state.needs.social,
     };
-    return {
-      ok: true,
-      message: `Consumiste ${item.name} por ${formatKwanza(item.priceKz)}.`,
-      state: {
-        ...state,
-        moneyKz: state.moneyKz - item.priceKz,
-        needs: nextNeeds,
+    return withDailyTask(
+      {
+        ok: true,
+        message: `Consumiste ${item.name} por ${formatKwanza(item.priceKz)}.`,
+        state: {
+          ...state,
+          moneyKz: state.moneyKz - item.priceKz,
+          needs: nextNeeds,
+        },
       },
-    };
+      'visit_market'
+    );
   }
 
   const existing = state.inventory.find((i) => i.id === item.id);
@@ -230,15 +265,18 @@ export function buyItem(state: GameState, item: CatalogItem, consumeNow = false)
         },
       ];
 
-  return {
-    ok: true,
-    message: `Compraste ${item.name} (${formatKwanza(item.priceKz)}). Guardado na mochila.`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz - item.priceKz,
-      inventory,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Compraste ${item.name} (${formatKwanza(item.priceKz)}). Guardado na mochila.`,
+      state: {
+        ...state,
+        moneyKz: state.moneyKz - item.priceKz,
+        inventory,
+      },
     },
-  };
+    'visit_market'
+  );
 }
 
 export function useInventoryItem(state: GameState, itemId: string): ActionOutcome {
@@ -325,25 +363,28 @@ export function studyCourse(state: GameState, courseId: string): ActionOutcome {
 
   const prog = applyXpGain(state.level, state.xp, 30);
 
-  return {
-    ok: true,
-    message: `Formação concluída: ${course.title}! Nível de ${course.skillKey} subiu para ${nextSkill}.`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz - course.feeKz,
-      level: prog.level,
-      xp: prog.xp,
-      needs: {
-        ...state.needs,
-        energy: clamp(state.needs.energy - course.energyCost, 0, 100),
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Formação concluída: ${course.title}! Nível de ${course.skillKey} subiu para ${nextSkill}.`,
+      state: {
+        ...state,
+        moneyKz: state.moneyKz - course.feeKz,
+        level: prog.level,
+        xp: prog.xp,
+        needs: {
+          ...state.needs,
+          energy: clamp(state.needs.energy - course.energyCost, 0, 100),
+        },
+        skills: {
+          ...state.skills,
+          [course.skillKey]: nextSkill,
+        },
+        timeOfDayMinutes: (state.timeOfDayMinutes + 90) % 1440,
       },
-      skills: {
-        ...state.skills,
-        [course.skillKey]: nextSkill,
-      },
-      timeOfDayMinutes: (state.timeOfDayMinutes + 90) % 1440,
     },
-  };
+    'study_course'
+  );
 }
 
 export function restAtHome(state: GameState): ActionOutcome {
@@ -351,21 +392,24 @@ export function restAtHome(state: GameState): ActionOutcome {
   const nextTime = (state.timeOfDayMinutes + 360) % 1440;
   const wrappedDay = state.timeOfDayMinutes + 360 >= 1440 ? 1 : 0;
 
-  return {
-    ok: true,
-    message: `Descansaste em ${levelInfo.name}. Energia e conforto renovados!`,
-    state: {
-      ...state,
-      needs: {
-        ...state.needs,
-        energy: clamp(state.needs.energy + levelInfo.energyBonus, 0, 100),
-        hygiene: clamp(state.needs.hygiene + 35, 0, 100),
-        health: clamp(state.needs.health + 15, 0, 100),
-      },
-      timeOfDayMinutes: nextTime,
-      dayCount: state.dayCount + wrappedDay,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Descansaste em ${levelInfo.name}. Energia e conforto renovados!`,
+      state: ensureDailyTasksForDay({
+        ...state,
+        needs: {
+          ...state.needs,
+          energy: clamp(state.needs.energy + levelInfo.energyBonus, 0, 100),
+          hygiene: clamp(state.needs.hygiene + 35, 0, 100),
+          health: clamp(state.needs.health + 15, 0, 100),
+        },
+        timeOfDayMinutes: nextTime,
+        dayCount: state.dayCount + wrappedDay,
+      }),
     },
-  };
+    'rest_seat'
+  );
 }
 
 export function cookAtHome(state: GameState): ActionOutcome {
@@ -528,27 +572,30 @@ export function socializeWithNPC(state: GameState, npcId: string, npcName: strin
   const { objectives, bonusKz } = completeObjective(state.objectives, 'obj_social');
   const prog = applyXpGain(state.level, state.xp, 15);
 
-  return {
-    ok: true,
-    message: `Conversaste com ${npcName} (Amizade ${nextFriendship}/100)${
-      bonusKz > 0 ? ` · +${formatKwanza(bonusKz)}!` : '.'
-    }`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz + bonusKz,
-      level: prog.level,
-      xp: prog.xp,
-      friendships: {
-        ...state.friendships,
-        [npcId]: nextFriendship,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Conversaste com ${npcName} (Amizade ${nextFriendship}/100)${
+        bonusKz > 0 ? ` · +${formatKwanza(bonusKz)}!` : '.'
+      }`,
+      state: {
+        ...state,
+        moneyKz: state.moneyKz + bonusKz,
+        level: prog.level,
+        xp: prog.xp,
+        friendships: {
+          ...state.friendships,
+          [npcId]: nextFriendship,
+        },
+        needs: {
+          ...state.needs,
+          social: clamp(state.needs.social + 22, 0, 100),
+        },
+        objectives,
       },
-      needs: {
-        ...state.needs,
-        social: clamp(state.needs.social + 22, 0, 100),
-      },
-      objectives,
     },
-  };
+    'socialize'
+  );
 }
 
 export function travelToRegion(state: GameState, targetRegion: RegionId): ActionOutcome {
@@ -1085,24 +1132,27 @@ export function visitYoungFineConcert(state: GameState): ActionOutcome {
   const { objectives, bonusKz } = completeObjective(state.objectives, 'obj_young_fine');
   const prog = applyXpGain(state.level, state.xp, 25);
 
-  return {
-    ok: true,
-    message: `Curtiu o Palco Young Fine! +15 Social · +25 XP${
-      bonusKz > 0 ? ` · +${formatKwanza(bonusKz)} bónus de exploração!` : '.'
-    }`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz + bonusKz,
-      level: prog.level,
-      xp: prog.xp,
-      communityRep: state.communityRep + 2,
-      needs: {
-        ...state.needs,
-        social: clamp(state.needs.social + 15, 0, 100),
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Curtiu o Palco Young Fine! +15 Social · +25 XP${
+        bonusKz > 0 ? ` · +${formatKwanza(bonusKz)} bónus de exploração!` : '.'
+      }`,
+      state: {
+        ...state,
+        moneyKz: state.moneyKz + bonusKz,
+        level: prog.level,
+        xp: prog.xp,
+        communityRep: state.communityRep + 2,
+        needs: {
+          ...state.needs,
+          social: clamp(state.needs.social + 15, 0, 100),
+        },
+        objectives,
       },
-      objectives,
     },
-  };
+    'listen_young_fine'
+  );
 }
 
 export function awardCommunityEventParticipation(
@@ -1273,17 +1323,20 @@ export function buyFromZungueira(
   }
   const purchase = buyItem(state, item, consumeNow);
   if (!purchase.ok) return purchase;
-  return {
-    ...purchase,
-    message: `Compraste ${item.name} a ${zungueiraName} na rua (${formatKwanza(item.priceKz)})!`,
-    state: {
-      ...purchase.state,
-      needs: {
-        ...purchase.state.needs,
-        social: clamp(purchase.state.needs.social + 6, 0, 100),
+  return withDailyTask(
+    {
+      ...purchase,
+      message: `Compraste ${item.name} a ${zungueiraName} na rua (${formatKwanza(item.priceKz)})!`,
+      state: {
+        ...purchase.state,
+        needs: {
+          ...purchase.state.needs,
+          social: clamp(purchase.state.needs.social + 6, 0, 100),
+        },
       },
     },
-  };
+    'caop_or_zungueira'
+  );
 }
 
 // ============================================================
@@ -1360,38 +1413,41 @@ export function flirtOrDateNPC(
         ? `Tiveste um encontro romântico com ${npcName}`
         : `Paqueraste com ${npcName}`;
 
-  return {
-    ok: true,
-    message: `${verbText} · Romance ${nextScore}/100 (${tier})${
-      bonusKz > 0 ? ` · +${formatKwanza(bonusKz)} bónus CAOP!` : '.'
-    }`,
-    state: {
-      ...state,
-      moneyKz: nextMoney + bonusKz,
-      inventory: nextInventory,
-      level: prog.level,
-      xp: prog.xp,
-      romance: {
-        ...state.romance,
-        [npcId]: nextScore,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `${verbText} · Romance ${nextScore}/100 (${tier})${
+        bonusKz > 0 ? ` · +${formatKwanza(bonusKz)} bónus CAOP!` : '.'
+      }`,
+      state: {
+        ...state,
+        moneyKz: nextMoney + bonusKz,
+        inventory: nextInventory,
+        level: prog.level,
+        xp: prog.xp,
+        romance: {
+          ...state.romance,
+          [npcId]: nextScore,
+        },
+        datingPartnerIds: nextPartners,
+        friendships: {
+          ...state.friendships,
+          [npcId]: Math.min(100, (state.friendships[npcId] ?? 0) + 12),
+        },
+        needs: {
+          ...state.needs,
+          social: clamp(state.needs.social + socialGain, 0, 100),
+          energy: kind === 'date' ? clamp(state.needs.energy - 8, 0, 100) : state.needs.energy,
+        },
+        objectives,
       },
-      datingPartnerIds: nextPartners,
-      friendships: {
-        ...state.friendships,
-        [npcId]: Math.min(100, (state.friendships[npcId] ?? 0) + 12),
-      },
-      needs: {
-        ...state.needs,
-        social: clamp(state.needs.social + socialGain, 0, 100),
-        energy: kind === 'date' ? clamp(state.needs.energy - 8, 0, 100) : state.needs.energy,
-      },
-      objectives,
     },
-  };
+    'socialize'
+  );
 }
 
 export function buyCaopGood(state: GameState, good: CatalogItem): ActionOutcome {
-  return buyItem(state, good, false);
+  return withDailyTask(buyItem(state, good, false), 'caop_or_zungueira');
 }
 
 export function sellAtCaopMarket(
@@ -1450,35 +1506,41 @@ export function sellAtCaopMarket(
   const { objectives, bonusKz } = completeObjective(state.objectives, 'obj_caop_life');
   const prog = applyXpGain(state.level, state.xp, item.isRisky ? 26 : 18);
 
-  return {
-    ok: true,
-    message: `Vendeste ${item.name} na ${sector.toUpperCase().replace('_', ' ')} por ${formatKwanza(saleKz)}${
-      bonusKz > 0 ? ` (+${formatKwanza(bonusKz)} bónus!)` : '.'
-    }`,
-    state: {
-      ...state,
-      moneyKz: state.moneyKz + saleKz + bonusKz,
-      inventory: nextInventory,
-      level: prog.level,
-      xp: prog.xp,
-      objectives,
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Vendeste ${item.name} na ${sector.toUpperCase().replace('_', ' ')} por ${formatKwanza(saleKz)}${
+        bonusKz > 0 ? ` (+${formatKwanza(bonusKz)} bónus!)` : '.'
+      }`,
+      state: {
+        ...state,
+        moneyKz: state.moneyKz + saleKz + bonusKz,
+        inventory: nextInventory,
+        level: prog.level,
+        xp: prog.xp,
+        objectives,
+      },
     },
-  };
+    'caop_or_zungueira'
+  );
 }
 
 export function restWhileSitting(state: GameState, spotName: string): ActionOutcome {
-  return {
-    ok: true,
-    message: `Sentaste-te em ${spotName} (+14 Energia · +4 Social).`,
-    state: {
-      ...state,
-      needs: {
-        ...state.needs,
-        energy: clamp(state.needs.energy + 14, 0, 100),
-        social: clamp(state.needs.social + 4, 0, 100),
+  return withDailyTask(
+    {
+      ok: true,
+      message: `Sentaste-te em ${spotName} (+14 Energia · +4 Social).`,
+      state: {
+        ...state,
+        needs: {
+          ...state.needs,
+          energy: clamp(state.needs.energy + 14, 0, 100),
+          social: clamp(state.needs.social + 4, 0, 100),
+        },
       },
     },
-  };
+    'rest_seat'
+  );
 }
 
 export function findNearbySeat(

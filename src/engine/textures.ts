@@ -7,6 +7,8 @@ export interface ProceduralTexturePack {
   plasterBump: THREE.CanvasTexture;
   grass: THREE.CanvasTexture;
   roofTile: THREE.CanvasTexture;
+  brick: THREE.CanvasTexture;
+  concreteRoof: THREE.CanvasTexture;
   mural: THREE.CanvasTexture;
   sand: THREE.CanvasTexture;
   cobble: THREE.CanvasTexture;
@@ -132,6 +134,50 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
   }
   const roofTile = finalizeTexture(roofC, true, aniso, 4, 4);
 
+  // 6b. Exposed Terracotta Brick Masonry (tijolo aparente para CAOP)
+  const [brickC, brickCtx] = makeCanvas(256, 256);
+  brickCtx.fillStyle = '#4B322A'; // Mortar base
+  brickCtx.fillRect(0, 0, 256, 256);
+  const brickRows = 16;
+  const brickCols = 8;
+  const bH = 256 / brickRows;
+  const bW = 256 / brickCols;
+  for (let row = 0; row < brickRows; row++) {
+    const offset = (row % 2) * (bW * 0.5);
+    for (let col = -1; col <= brickCols; col++) {
+      const shade = ((row * 17 + col * 31) % 24) - 12;
+      const r = Math.min(205, Math.max(118, 152 + shade));
+      const g = Math.min(108, Math.max(52, 74 + Math.round(shade * 0.5)));
+      const b = Math.min(82, Math.max(36, 52 + Math.round(shade * 0.35)));
+      brickCtx.fillStyle = `rgb(${r},${g},${b})`;
+      brickCtx.fillRect(col * bW + offset + 1.5, row * bH + 1.5, bW - 3, bH - 3);
+      // Subtle top highlight per brick
+      brickCtx.fillStyle = 'rgba(255,215,180,0.09)';
+      brickCtx.fillRect(col * bW + offset + 2, row * bH + 2, bW - 4, 2.5);
+    }
+  }
+  const brick = finalizeTexture(brickC, true, aniso, 2.4, 1.8);
+
+  // 6c. Weathered Concrete Roof Slab (laje de betão para CAOP)
+  const [concC, concCtx] = makeCanvas(256, 256);
+  concCtx.fillStyle = '#757B84';
+  concCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2400; i++) {
+    const v = 98 + ((i * 29) % 36);
+    concCtx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
+    concCtx.fillRect((i * 53) % 256, (i * 97) % 256, 3, 3);
+  }
+  concCtx.strokeStyle = 'rgba(42, 46, 54, 0.25)';
+  concCtx.lineWidth = 2;
+  concCtx.strokeRect(4, 4, 248, 248);
+  concCtx.beginPath();
+  concCtx.moveTo(0, 128);
+  concCtx.lineTo(256, 128);
+  concCtx.moveTo(128, 0);
+  concCtx.lineTo(128, 256);
+  concCtx.stroke();
+  const concreteRoof = finalizeTexture(concC, true, aniso, 1.5, 1.5);
+
   // 7. Vibrant Angolan Street Art Mural (matching reference corner building!)
   const [muralC, muralCtx] = makeCanvas(256, 256);
   const grad = muralCtx.createLinearGradient(0, 0, 256, 256);
@@ -202,6 +248,8 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
     plasterBump,
     grass,
     roofTile,
+    brick,
+    concreteRoof,
     mural,
     sand,
     cobble,
@@ -213,6 +261,8 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
       plasterBump.dispose();
       grass.dispose();
       roofTile.dispose();
+      brick.dispose();
+      concreteRoof.dispose();
       mural.dispose();
       sand.dispose();
       cobble.dispose();

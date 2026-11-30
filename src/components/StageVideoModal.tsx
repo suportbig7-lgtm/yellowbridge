@@ -1,5 +1,10 @@
 import { Disc3, ExternalLink, Film, Music, Play, Sparkles, X } from 'lucide-react';
-import { STAGE_TRACKS, YOUNG_FINE_GROUP_PHOTOS, YOUNG_FINE_VIDEOS_URL } from '../game/musicCatalog';
+import {
+  buildSequentialPlaylistIds,
+  STAGE_TRACKS,
+  YOUNG_FINE_GROUP_PHOTOS,
+  YOUNG_FINE_VIDEOS_URL,
+} from '../game/musicCatalog';
 import type { CharacterEmote, StageTrackDef } from '../game/types';
 
 interface StageVideoModalProps {
@@ -27,8 +32,9 @@ export function StageVideoModal({
 }: StageVideoModalProps) {
   if (!open) return null;
 
-  const embedUrl =
-    activeTrack.videoEmbedUrl ?? 'https://www.youtube.com/embed/TbaP7d0sZ98?autoplay=1&rel=0';
+  const vid = activeTrack.youtubeVideoId ?? 'TbaP7d0sZ98';
+  const playlistIds = buildSequentialPlaylistIds(vid).join(',');
+  const embedUrl = `https://www.youtube.com/embed/${vid}?autoplay=1&loop=1&playlist=${playlistIds}&rel=0&playsinline=1`;
 
   return (
     <div

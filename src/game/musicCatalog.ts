@@ -218,3 +218,81 @@ export function computeSpatialStageVolume(
   // Smooth quadratic falloff for natural acoustic attenuation
   return clampedVol * t * t;
 }
+
+export function findStageTrackIndexByVideoId(
+  videoId: string,
+  tracks: ReadonlyArray<StageTrackDef> = STAGE_TRACKS
+): number {
+  if (!videoId) return -1;
+  return tracks.findIndex((t) => t.youtubeVideoId === videoId);
+}
+
+export function getNextChannelTrackIndex(
+  currentIdx: number,
+  tracks: ReadonlyArray<StageTrackDef> = STAGE_TRACKS
+): number {
+  if (tracks.length === 0) return 0;
+  return ((Math.trunc(currentIdx) + 1) % tracks.length + tracks.length) % tracks.length;
+}
+
+export function getStageTrackIndexForFrequency(freqIdx: number): number {
+  const len = RADIO_FREQUENCIES.length;
+  if (len === 0) return 0;
+  const safeIdx = ((Math.trunc(freqIdx) % len) + len) % len;
+  const stationTrackId = RADIO_FREQUENCIES[safeIdx].track.id;
+  const matched = STAGE_TRACKS.findIndex((t) => t.id === stationTrackId);
+  return matched >= 0 ? matched : 0;
+}
+
+/**
+ * Builds an ordered list of ALL unique @YOUNGFINE channel YouTube video IDs
+ * starting from the requested track (by videoId or index) so embeds play the
+ * entire channel sequentially back-to-back instead of looping a single song.
+ */
+export function buildSequentialPlaylistIds(
+  startTrackIdOrIndex: string | number = 0,
+  tracks: ReadonlyArray<StageTrackDef> = STAGE_TRACKS
+): string[] {
+  const uniqueIds: string[] = [];
+  for (const t of tracks) {
+    if (t.youtubeVideoId && !uniqueIds.includes(t.youtubeVideoId)) {
+      uniqueIds.push(t.youtubeVideoId);
+    }
+  }
+  if (uniqueIds.length === 0) return [];
+
+  let startIdx = 0;
+  if (typeof startTrackIdOrIndex === 'number') {
+    const rawTrack = tracks[((Math.trunc(startTrackIdOrIndex) % tracks.length) + tracks.length) % tracks.length];
+    const found = rawTrack?.youtubeVideoId ? uniqueIds.indexOf(rawTrack.youtubeVideoId) : 0;
+    startIdx = found >= 0 ? found : 0;
+  } else {
+    const found = uniqueIds.indexOf(startTrackIdOrIndex);
+    startIdx = found >= 0 ? found : 0;
+  }
+
+  return [...uniqueIds.slice(startIdx), ...uniqueIds.slice(0, startIdx)];
+}
+
+export function resolveCarRadioTransition(params: {
+  radioPlaying: boolean;
+  carRadioAutoStarted: boolean;
+  enteringVehicle: boolean;
+}): {
+  shouldPlayRadio: boolean;
+  nextCarRadioAutoStarted: boolean;
+} {
+  const { radioPlaying, carRadioAutoStarted, enteringVehicle } = params;
+  if (enteringVehicle) {
+    if (radioPlaying) {
+      return { shouldPlayRadio: true, nextCarRadioAutoStarted: carRadioAutoStarted };
+    }
+    return { shouldPlayRadio: true, nextCarRadioAutoStarted: true };
+  }
+
+  if (carRadioAutoStarted) {
+    return { shouldPlayRadio: false, nextCarRadioAutoStarted: false };
+  }
+  return { shouldPlayRadio: radioPlaying, nextCarRadioAutoStarted: false };
+}
+
